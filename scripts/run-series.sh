@@ -6,10 +6,11 @@
 #
 # The series file, one item per line, `#` starts a comment:
 #   placement placements/split-ffmpeg1.yaml   # published once, from the cloud, at the start
+#   agents on                                 # on (default) or off, for every run
 #   <run> <minutes> dispatch on|off
 #
 # Before each run, on both servers: the dispatcher as asked, every stage of the placement
-# back to one replica (the agents take it from there), scripts/prepare-run.sh (which also
+# back to one replica, the agents on (also after a profiling campaign turned them off), scripts/prepare-run.sh (which also
 # checks the link). Then the edge monitor and scripts/run-experiment.sh start in tmux,
 # and once both have saved their logs, scripts/fetch-run.sh copies the run here. At the
 # end the dispatcher is back on.
@@ -22,7 +23,7 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 FILE=""
 DRY_RUN="false"
 for a in "$@"; do
@@ -37,10 +38,15 @@ die() { echo "Error: $*" >&2; exit 1; }
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
 PLACEMENT=""
+AGENTS_MODE="on"
 RUNS=()
 while read -r a b c d rest; do
     [ -z "$a" ] || [ "${a#\#}" != "$a" ] && continue
     if [ "$a" = "placement" ]; then PLACEMENT="$b"; continue; fi
+    if [ "$a" = "agents" ]; then
+        [ "$b" = "on" ] || [ "$b" = "off" ] || die "agents must be on or off"
+        AGENTS_MODE="$b"; continue
+    fi
     [ "$c" = "dispatch" ] && { [ "$d" = "on" ] || [ "$d" = "off" ]; } && [ -z "$rest" ] \
         && [ "$b" -gt 0 ] 2>/dev/null || die "bad line in $FILE: '$a $b $c $d $rest'"
     RUNS+=("$a $b $d")
@@ -67,7 +73,7 @@ total=0
 for r in "${RUNS[@]}"; do read -r _ m _ <<< "$r"; total=$(( total + m + 8 )); done
 echo "Series of ${#RUNS[@]} runs, placement $PLACEMENT, about $(( total / 60 )) h $(( total % 60 )) min:"
 for r in "${RUNS[@]}"; do echo "  $r"; done
-echo "Start replicas: edge $EDGE_REPLICAS, cloud $CLOUD_REPLICAS"
+echo "Start replicas: edge $EDGE_REPLICAS, cloud $CLOUD_REPLICAS; agents $AGENTS_MODE"
 [ "$DRY_RUN" = "false" ] || exit 0
 
 . "$ROOT/scripts/fetch.env"
@@ -97,7 +103,7 @@ for r in "${RUNS[@]}"; do
     for pair in "$CLOUD_SSH|$CLOUD_REPLICAS" "$EDGE_SSH|$EDGE_REPLICAS"; do
         host="${pair%%|*}"; replicas="${pair#*|}"
         on "$host" "scripts/run-mode.sh --dispatch $mode >/dev/null && scripts/run-mode.sh --replicas $replicas >/dev/null \
-            && scripts/prepare-run.sh > ~/runs/$run-prepare.log 2>&1 && scripts/run-mode.sh | head -3" || ok="false"
+            && scripts/run-mode.sh --agents $AGENTS_MODE >/dev/null && scripts/prepare-run.sh > ~/runs/$run-prepare.log 2>&1 && scripts/run-mode.sh | head -3" || ok="false"
     done
     if [ "$ok" = "false" ]; then
         log "FAILED $run: a site is not ready (see ~/runs/$run-prepare.log on the servers)"; failed=$((failed + 1)); continue
