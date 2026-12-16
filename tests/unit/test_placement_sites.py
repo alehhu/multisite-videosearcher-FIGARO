@@ -1,6 +1,8 @@
+import json
 import os
 import sys
 import threading
+import time
 
 import pytest
 
@@ -22,7 +24,7 @@ class StubClient:
 
     def publish(self, topic, payload, qos=0, retain=False):
         self.published.append(topic)
-        version = len(self.published)
+        version = json.loads(payload)["version"]   # the sites ack the version they received
         with self.coordinator.changed:
             for site in self.acking:
                 self.coordinator.status[site] = {"site": site, "acked_version": version}
@@ -46,8 +48,9 @@ ALL_EDGE = {stage: "edge" for stage in STAGES}
 
 def test_single_site_does_not_wait_for_the_other():
     coordinator = make_coordinator(acking=["edge"])
+    before = int(time.time())
     placement = coordinator.publish(ALL_EDGE, "edge", timeout=2, sites=["edge"])
-    assert placement.version == 1
+    assert placement.version >= before   # from the clock: grows even after a broker reset
     assert len(coordinator.client.published) == 2  # pending, then current
 
 

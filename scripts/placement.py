@@ -93,7 +93,10 @@ class Coordinator:
                     n = self.status.get(old_site, {}).get("replicas", {}).get(stage)
                     if old_site != site and n:
                         replicas[stage] = n
-        placement = Placement(last + 1, gateway, stages, replicas)
+        # At least the current time: versions keep growing even after a broker lost its
+        # retained placement (pod recreated, scripts/reset-broker.sh), while controllers
+        # and workers still remember the last version they saw and ignore older ones.
+        placement = Placement(max(last + 1, int(time.time())), gateway, stages, replicas)
         v = placement.version
 
         print(f"v{v}: announcing {placement.stages} (gateway: {gateway})"
