@@ -62,6 +62,12 @@ for line in "${RUN_LINES[@]}"; do read -r _ _ _ m <<< "$line"; total=$(( total +
 echo "Campaign '$NAME' on $SITE: ${#RUN_LINES[@]} runs, placement $PLACEMENT, dispatch $DISPATCH_MODE,"
 echo "about $(( total / 60 )) h $(( total % 60 )) min (each run: its minutes + about 2 for setup and the last jobs)."
 for line in "${RUN_LINES[@]}"; do echo "  $line"; done
+
+# The replicas of every run must fit on the CPU of this server (one core per replica).
+if kubectl get nodes >/dev/null 2>&1; then
+    sets=(); for line in "${RUN_LINES[@]}"; do read -r _ r _ _ <<< "$line"; sets+=("$r"); done
+    python3 scripts/check_capacity.py "${sets[@]}" || die "some runs do not fit on this server: change $FILE"
+fi
 [[ "$DRY_RUN" == "false" ]] || exit 0
 
 DIR="$RUNS_DIR/$NAME"
