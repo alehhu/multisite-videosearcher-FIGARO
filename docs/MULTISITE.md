@@ -350,6 +350,15 @@ curl -X POST http://localhost:38080/workflow/invoke/videosearcher_workflow \
      -H 'Content-Type: application/json' -d '{"params": {}, "Async": false}'
 ```
 
+### Several runs in a row (series)
+
+From your machine, `scripts/run-series.sh series/<file>.txt` runs two-site runs one after
+the other, unattended, and copies each into `results/<run>/` (e.g.
+`series/dispatch-comparison.txt`: one hour with the dispatcher, one hour without). Before
+each run it sets the dispatcher on both servers, puts every stage back to one replica and
+runs `prepare-run.sh`. It logs in many times without asking: open a shared SSH
+connection to each server first (see its header). `--dry-run` shows the runs.
+
 ### After the run
 
 1. **On your machine**, when both monitors have saved their logs:

@@ -1,0 +1,4 @@
+# Official two-site runs with the old agents: with and without the dispatcher.
+placement placements/split-ffmpeg1.yaml
+official-disp      60   dispatch on
+official-nodisp    60   dispatch off
