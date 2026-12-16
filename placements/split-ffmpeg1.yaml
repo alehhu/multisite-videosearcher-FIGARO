@@ -1,0 +1,4 @@
+# Light pre-processing at the edge; the two heavy stages (ffmpeg2, deepspeech) and the
+# search in the cloud. The jobs cross between the sites after ffmpeg1.
+gateway: edge
+stages: {ffmpeg0: edge, librosa: edge, ffmpeg1: edge, ffmpeg2: cloud, deepspeech: cloud, grep: cloud}

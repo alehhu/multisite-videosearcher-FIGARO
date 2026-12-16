@@ -6,6 +6,8 @@ drain_timeout_s: 1800         # stop a draining stage anyway after this long (lo
 ready_timeout_s: 600          # logged if a starting stage is not ready by then
 agent_timeout_s: 3            # an agent that does not answer in time leaves the replicas unchanged
 
+# Replica limits of the two-site runs: at most 9 for the heavy stages (ffmpeg2,
+# deepspeech), 2 for grep; the edge stages keep 10 until decided.
 # Thresholds come from ServerlessAutoscalingWithRL/figaro/controller/config.py (single node,
 # full video): they only scale `pressure` and must be recalibrated on the two-site setup.
 stages:
@@ -32,26 +34,26 @@ stages:
     app_label: ffmpeg2-function
     replicas: 1
     res_time_threshold: 93.02
-    agent: {url: "http://agent-ffmpeg2:5000", min: 1, max: 10}
+    agent: {url: "http://agent-ffmpeg2:5000", min: 1, max: 9}
   deepspeech:
     deployment: deepspeech-deployment
     app_label: deepspeech-function
     replicas: 1
     res_time_threshold: 103.52
-    agent: {url: "http://agent-deepspeech:5000", min: 1, max: 10}
+    agent: {url: "http://agent-deepspeech:5000", min: 1, max: 9}
   grep:
     deployment: grep-deployment
     app_label: grep-function
     replicas: 1
     res_time_threshold: 0.17
-    agent: {url: "http://agent-grep:5000", min: 1, max: 10}
+    agent: {url: "http://agent-grep:5000", min: 1, max: 2}
 
 # Scaling. With AGENTS=0 in the site settings (the default overlays) the `agent` blocks are
 # ignored and every stage keeps `replicas` instances. With AGENTS=1 (overlays <site>-agents)
 # the controller POSTs, every observation window, the normalised observation of each stage
 # to <url>/action and applies the returned number of instances, between `min` and `max`.
 # Instead of `agent`, a stage can have
-#   hpa: {min: 1, max: 6, cpu_target: 60}
+#   hpa: {min: 1, max: 9, cpu_target: 60}
 # to use a Kubernetes HPA on CPU.
 
 # Normalisation of the DQN observation (rlagent.py / config.py of ServerlessAutoscalingWithRL).
