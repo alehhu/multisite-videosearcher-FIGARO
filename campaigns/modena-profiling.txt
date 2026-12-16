@@ -1,5 +1,6 @@
 # Profiling of the edge stages, Modena alone. ffmpeg0 and ffmpeg1 up to 4 replicas,
-# librosa up to 8 (twice as many: its service time is about twice theirs).
+# librosa up to 8 (twice as many: its service time is about twice theirs). Every replica
+# requests one core: with the system pods at most 15 fit on the 16 cores, so not 4+8+4.
 site edge
 placement placements/split-ffmpeg1.yaml
 dispatch on
@@ -8,4 +9,5 @@ n1       ffmpeg0=1,librosa=1,ffmpeg1=1       3            10
 n2       ffmpeg0=1,librosa=2,ffmpeg1=1       6            10
 n3       ffmpeg0=2,librosa=4,ffmpeg1=2       12           10
 n4       ffmpeg0=3,librosa=6,ffmpeg1=3       18           10
-n5       ffmpeg0=4,librosa=8,ffmpeg1=4       24           10
+n5a      ffmpeg0=4,librosa=7,ffmpeg1=4       24           10
+n5b      ffmpeg0=3,librosa=8,ffmpeg1=3       24           10
