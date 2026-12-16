@@ -52,6 +52,8 @@ commit: $commit
 agents: $AGENTS
 placement: "${placement#current: }"
 load: locust_test.py, 1 user, gateway $GATEWAY
+mode_$SITE: |
+$("$ROOT/scripts/run-mode.sh" | sed 's/^/  /')
 EOF
 echo "Run '$RUN': $MINUTES minutes, commit $commit, agents $AGENTS"
 echo "${placement}"

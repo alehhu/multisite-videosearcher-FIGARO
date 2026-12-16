@@ -4,6 +4,8 @@
 #
 #   scripts/prepare-run.sh            # checks, then cleanup
 #   scripts/prepare-run.sh --check    # checks only, nothing changes
+#   scripts/prepare-run.sh --isolated # for a run of this site alone: the link to the
+#                                     # other site must be DOWN (no tunnel, no bridge)
 #
 # Checks: clock synchronised, /mnt/ramdisk a tmpfs with the video and the seeds (also as
 # the pods see it), pods ready, disk below k3s's eviction threshold, and the link to the
@@ -11,16 +13,19 @@
 # Cleanup: removes the pods that failed or were evicted, moves the logs of the previous
 # run aside (to ~/runs/unsaved-<time>/, if not empty) and empties them, removes the job
 # directories, restarts the agents. It ends by printing the placement in force.
-# It uses sudo to empty the logs and to remove the job directories.
+# No sudo: the logs and the job directories are emptied from inside the pods that
+# write them (sudo only as a fallback).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CHECK_ONLY="false"
+ISOLATED="false"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --check) CHECK_ONLY="true"; shift ;;
+        --isolated) ISOLATED="true"; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Error: unknown argument '$1'" >&2; usage; exit 1 ;;
     esac
@@ -77,8 +82,17 @@ if (( used >= 85 )); then fail "disk" "${used}% used: k3s evicts pods above 85%"
 elif (( used >= 80 )); then warn "disk" "${used}% used, close to the 85% where k3s evicts pods"
 else ok "disk (${used}% used)"; fi
 
-# The other site.
-if [[ "$SITE" == "edge" ]]; then
+# The other site. A run of this site alone needs the link down: a placement published
+# here must not reach the other site, and no job must leave.
+if [[ "$ISOLATED" == "true" ]]; then
+    if [[ "$SITE" == "edge" ]] && .venv/bin/python scripts/link_probe.py --broker localhost:31883 --from edge --to cloud -n 3 --interval 0.2 --timeout 3 >/dev/null 2>&1; then
+        fail "isolation" "the bridge to the cloud is up: stop the tunnel (scripts/tunnel.sh) first"
+    elif [[ "$SITE" == "cloud" && "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:38080/ || true)" != "000" ]]; then
+        fail "isolation" "the edge answers through the tunnel: stop the tunnel first"
+    else
+        ok "isolated: no link to the other site"
+    fi
+elif [[ "$SITE" == "edge" ]]; then
     if probe=$(.venv/bin/python scripts/link_probe.py --broker localhost:31883 --from edge --to cloud -n 5 --interval 0.2 --timeout 5 2>&1); then
         median=$(echo "$probe" | awk '/^round trip/ {for (i = 1; i <= NF; i++) if ($i ~ /^median=/) {sub("median=", "", $i); print $i}}')
         ok "bridge to the cloud (round trip ${median} ms)"
@@ -111,9 +125,15 @@ if [[ -n "$(find "$LOG_DIR" -maxdepth 1 -type f -size +0 2>/dev/null)" ]]; then
     mkdir -p "$aside" && cp "$LOG_DIR"/* "$aside"/
     echo "logs of the previous run copied to $aside"
 fi
-# Emptied, not removed: the controller keeps pods.csv open.
-sudo truncate -s 0 "$LOG_DIR"/*
-echo "logs emptied"
+# Emptied, not removed: the controller keeps pods.csv open. The pods write them as root:
+# emptied from inside the controller pod, which mounts them (no sudo); sudo as fallback.
+if kubectl -n "$NS" exec deploy/local-controller -- \
+        sh -c 'for f in /var/log/multisite/*; do [ -f "$f" ] && : > "$f"; done' 2>/dev/null; then
+    echo "logs emptied"
+else
+    sudo truncate -s 0 "$LOG_DIR"/*
+    echo "logs emptied (sudo)"
+fi
 
 scripts/clean-ramdisk.sh --delete
 
@@ -129,6 +149,7 @@ if [[ "$AGENTS" == "true" ]]; then
     done
 fi
 
-step "Placement in force"
+step "Mode and placement in force"
+scripts/run-mode.sh
 .venv/bin/python scripts/placement.py show --broker localhost:31883 | sed -n 1p
 echo; echo "Site $SITE ready for the run."
