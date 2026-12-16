@@ -200,6 +200,35 @@ and of the overhead (the job's duration minus its stages: broker hops, bridge, a
 0.1 s of polling in the gateway). The first job is left out (`--warmup`): the first run on
 a fresh pod is slower. These are the times to compare with `res_time_threshold`.
 
+### One site alone, many replica counts (campaigns)
+
+To measure how the service time changes with the number of replicas, each site is loaded
+alone, with the link to the other site down, by a list of runs that goes on unattended
+(also overnight). On the server, in `tmux`, with the tunnel stopped:
+
+```bash
+scripts/run-campaign.sh campaigns/milan-profiling.txt --dry-run   # the runs and how long
+scripts/run-campaign.sh campaigns/milan-profiling.txt
+```
+
+The campaign publishes its placement on this site only, turns the agents off, then for
+each run sets the replicas (`scripts/run-mode.sh`), cleans up (`scripts/prepare-run.sh
+--isolated`, which also checks that the link is down), and loads the site with
+`scripts/site_load.py`: a fixed number of jobs always inside, entering the first stage of
+the site with its seed and taken back from the broker when they leave the last one. The
+monitor records CPU and logs. A failed run is logged and the next one starts.
+Results: `~/runs/<campaign>/<run>/<site>/` (`site_load/stages.csv`: every job and stage;
+`top.csv`; the logs; `run.yaml`) and `~/runs/<campaign>/summary.txt`, the mean service
+time per run and stage (`scripts/campaign_summary.py`). The file format is in
+`campaigns/README.md`; `toy-*.txt` are 30-minute checks of the whole procedure.
+
+At the end the campaign recreates the broker of the site (`scripts/reset-broker.sh`):
+while the link is down the bridge sessions keep what is meant for the other site (the
+jobs leaving this site, the placement published here), which would reach it once the
+tunnel is back. Before the next two-site run: open the tunnel, publish the two-site
+placement again (`scripts/placement.py publish placements/split-ffmpeg1.yaml`), and
+`scripts/run-mode.sh --agents on` where the agents are wanted.
+
 ## 8. Run an experiment
 
 An experiment is a period of load from Locust, on the cloud VM, against the edge gateway
@@ -260,6 +289,20 @@ A stage image not rebuilt keeps the old worker, which would take the same jobs a
 dispatcher (each would run twice): rebuild it before a placement moves that stage here
 (`--all` where the disk allows it).
 
+### Run mode: dispatcher, agents, fixed replicas
+
+```bash
+scripts/run-mode.sh                                   # shows dispatch, agents, replicas
+scripts/run-mode.sh --dispatch off                    # comparison run without dispatcher
+scripts/run-mode.sh --dispatch on --agents on         # back to the normal setup
+scripts/run-mode.sh --agents off --replicas deepspeech=4,ffmpeg2=4
+```
+
+Between runs only, on each server (`--dispatch` with the same value on both). With
+`--dispatch off` the workers take jobs through a shared subscription, as before the
+dispatcher, and the dispatcher only clears its session in the broker. `run.yaml` records
+the mode of the cloud site; `prepare-run.sh` prints it.
+
 ### Before every run
 
 1. **The tunnel**, on the edge (step 3): it does not survive a night.
@@ -275,7 +318,8 @@ dispatcher (each would run twice): rebuild it before a placement moves that stag
    them (the controller keeps `pods.csv` open: emptied, not removed), removes the job
    directories and restarts the agents, so that every run starts from freshly started
    agents (they do not learn during a run: this does not change their decisions). It ends
-   by printing the placement in force.
+   by printing the mode and the placement in force. No sudo: the logs and the job
+   directories are emptied from inside the pods that write them.
 3. **The placement**, from the cloud VM, if it is not the one you want:
    ```bash
    .venv/bin/python scripts/placement.py publish placements/split-ffmpeg2.yaml --broker localhost:31883
@@ -372,9 +416,13 @@ colima start   # or any Docker daemon
 .venv/bin/python tests/integration/run_integration.py --bridge-from edge
 .venv/bin/python tests/integration/run_integration.py --bridge-from cloud
 .venv/bin/python tests/integration/run_dispatch_test.py
+.venv/bin/python tests/integration/run_integration.py --no-dispatch
+.venv/bin/python tests/integration/run_site_load_test.py
 ```
 
 Two real brokers with the real bridge config, the real gateway, collector, dispatchers
 and controllers, fake stage workers and fake agents. `run_dispatch_test.py` puts one
 dispatcher under a backlog: replicas started late, a replica stopped or killed, the
-dispatcher killed. See the docstring of each for what it checks.
+dispatcher killed. See the docstring of each for what it checks. `--no-dispatch` runs the
+whole pipeline without dispatcher; `run_site_load_test.py` loads each site alone with
+`site_load.py`, as the campaigns do.
