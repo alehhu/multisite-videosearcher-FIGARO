@@ -83,7 +83,11 @@ for line in "${RUN_LINES[@]}"; do
     note "start $run"
     out="$DIR/$run/$SITE"
     if ! scripts/run-mode.sh --replicas "$replicas" >> "$LOG" 2>&1; then
-        note "FAILED $run: could not set the replicas $replicas"; failed=$((failed + 1)); continue
+        note "FAILED $run: could not set the replicas $replicas (more than fit on this server?)"
+        failed=$((failed + 1))
+        # Back to one replica each, so that pods left Pending do not hold up the next runs.
+        scripts/run-mode.sh --replicas "$(echo "$replicas" | sed 's/=[0-9]*/=1/g')" >> "$LOG" 2>&1 || true
+        continue
     fi
     if ! scripts/prepare-run.sh --isolated >> "$LOG" 2>&1; then
         note "FAILED $run: prepare-run (see $LOG)"; failed=$((failed + 1)); continue
