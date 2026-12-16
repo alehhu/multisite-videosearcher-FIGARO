@@ -73,7 +73,7 @@ note() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$LOG"; }
 
 step "Placement for this site alone"
 scripts/prepare-run.sh --isolated --check || die "this site is not ready for a run alone"
-.venv/bin/python scripts/placement.py publish "$PLACEMENT" --broker localhost:31883 --sites "$SITE" | tee -a "$LOG"
+.venv/bin/python scripts/placement.py publish "$PLACEMENT" --broker localhost:31883 --sites "$SITE" --isolated | tee -a "$LOG"
 scripts/run-mode.sh --dispatch "$DISPATCH_MODE" --agents off | tee -a "$LOG"
 
 failed=0

@@ -14,7 +14,9 @@ The local controllers then drain and stop the stages that left their site.
 
 It needs only the cloud broker: the edge status reaches it through the bridge.
 With --sites only the listed sites are waited for: use it when a single site is deployed
-(the other one would never answer), with the broker of that site.
+(the other one would never answer), with the broker of that site. With --isolated the
+placement may also name the other site, which exists but is not linked now (a campaign
+of scripts/run-campaign.sh): only the listed sites are waited for.
 A placement agent can later take the place of this script.
 """
 
@@ -74,10 +76,11 @@ class Coordinator:
                     raise TimeoutError(f"timed out after {timeout}s waiting for {what}; status={self.status}")
                 self.changed.wait(min(remaining, 1.0))
 
-    def publish(self, stages, gateway, timeout, wait_drained=True, sites=SITES):
-        """`sites` are the deployed sites: the ones whose drains and acks are waited for."""
+    def publish(self, stages, gateway, timeout, wait_drained=True, sites=SITES, isolated=False):
+        """`sites` are the deployed sites: the ones whose drains and acks are waited for.
+        With `isolated` the placement may also use sites that are not linked now."""
         missing = sorted({gateway, *stages.values()} - set(sites))
-        if missing:
+        if missing and not isolated:
             raise ValueError(f"the placement uses {missing}, not among the deployed sites {list(sites)}")
         if wait_drained:
             print("waiting for previous transitions to finish...")
@@ -132,6 +135,8 @@ def main():
     parser.add_argument("--sites", default=",".join(SITES),
                         help="deployed sites, comma-separated (default: %(default)s); "
                              "a single site when only one is deployed")
+    parser.add_argument("--isolated", action="store_true",
+                        help="the placement may use sites not in --sites (deployed but not linked)")
     parser.add_argument("--no-wait-drained", action="store_true",
                         help="do not wait for previous drains (debugging only)")
     args = parser.parse_args()
@@ -149,7 +154,7 @@ def main():
         parser.error(f"--sites must be among {SITES}")
     try:
         coordinator.publish(stages, gateway, args.timeout, wait_drained=not args.no_wait_drained,
-                            sites=sites)
+                            sites=sites, isolated=args.isolated)
     except (TimeoutError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

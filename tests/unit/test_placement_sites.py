@@ -66,3 +66,10 @@ def test_placement_must_stay_within_the_deployed_sites():
     with pytest.raises(ValueError):
         coordinator.publish({**ALL_EDGE, "grep": "cloud"}, "edge", timeout=1, sites=["edge"])
     assert coordinator.client.published == []
+
+
+def test_isolated_site_may_name_the_other_one():
+    coordinator = make_coordinator(acking=["cloud"])
+    split = {**ALL_EDGE, "ffmpeg2": "cloud", "deepspeech": "cloud", "grep": "cloud"}
+    coordinator.publish(split, "edge", timeout=2, sites=["cloud"], isolated=True)
+    assert len(coordinator.client.published) == 2  # put in force with the cloud ack only
