@@ -58,9 +58,9 @@ done < "$FILE"
 [[ "$CAMPAIGN_SITE" == "$SITE" ]] || die "$FILE is for site '$CAMPAIGN_SITE', this server is $SITE"
 
 total=0
-for line in "${RUN_LINES[@]}"; do read -r _ _ _ m <<< "$line"; total=$(( total + m + 8 )); done
+for line in "${RUN_LINES[@]}"; do read -r _ _ _ m <<< "$line"; total=$(( total + m + 2 )); done
 echo "Campaign '$NAME' on $SITE: ${#RUN_LINES[@]} runs, placement $PLACEMENT, dispatch $DISPATCH_MODE,"
-echo "about $(( total / 60 )) h $(( total % 60 )) min (each run: its minutes + about 8 for setup and the last jobs)."
+echo "about $(( total / 60 )) h $(( total % 60 )) min (each run: its minutes + about 2 for setup and the last jobs)."
 for line in "${RUN_LINES[@]}"; do echo "  $line"; done
 [[ "$DRY_RUN" == "false" ]] || exit 0
 

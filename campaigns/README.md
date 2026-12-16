@@ -14,7 +14,7 @@ down). Format, one item per line, `#` starts a comment:
 - `concurrency`: jobs always inside the site (`scripts/site_load.py`): enough to keep every
   replica busy, so about 3 × the replicas of the busiest stage.
 - `minutes`: how long new jobs are sent; the first 2 minutes are left out of the service
-  times. Each run also takes about 8 minutes of setup and of last jobs.
+  times. Each run also takes 1-2 minutes of setup and of last jobs (Milan, 1 to 9 replicas: 2 h 41 min).
 
 `--dry-run` prints the runs and the expected duration without starting anything.
 
