@@ -8,7 +8,8 @@ workers are local processes running fake_stage.py (same file chain as the real f
 While jobs keep arriving, the placement changes several times (all-edge -> alternating ->
 split -> all-cloud -> all-edge). The test then checks that:
   - every job completed exactly once, nothing went to the DLQ;
-  - every stage of every job went through the dispatcher of its site;
+  - every stage of every job went through the dispatcher of its site (with --no-dispatch:
+    none did, the workers took the jobs through shared subscriptions);
   - each job went to the site given by the placement version its sender was using;
   - the seed was used exactly when consecutive stages ran on different sites;
   - a job's directory is removed from a site when the job leaves it for good, and
@@ -240,7 +241,7 @@ def check_agents(agents, tables):
     return errors
 
 
-def check(results, sent, tables, ramdisks):
+def check(results, sent, tables, ramdisks, dispatch=True):
     errors = []
     missing = sorted(set(sent) - set(results.done))
     if missing:
@@ -267,8 +268,9 @@ def check(results, sent, tables, ramdisks):
                     errors.append(f"{job}: seed used={used_seed} for {stage} ({sites[prev]}->{sites[stage]})")
             sender = stage
         for stage in STAGES:
-            if f"{GROUPS[stage]}_queued" not in ts or f"{GROUPS[stage]}_dispatched" not in ts:
-                errors.append(f"{job}: {stage} did not go through the dispatcher")
+            through = f"{GROUPS[stage]}_queued" in ts and f"{GROUPS[stage]}_dispatched" in ts
+            if through != dispatch:
+                errors.append(f"{job}: {stage} {'did not go' if dispatch else 'went'} through the dispatcher")
         # Each fake stage writes <stage>.out; grep removes the directory and writes nothing.
         outputs = p.get("outputs", {})
         for stage in STAGES:
@@ -319,7 +321,11 @@ def main():
     parser.add_argument("--jobs-per-s", type=float, default=2.0)
     parser.add_argument("--seconds-per-placement", type=float, default=12.0)
     parser.add_argument("--service-s", type=float, default=0.15)
+    parser.add_argument("--no-dispatch", action="store_true",
+                        help="DISPATCH=0: workers on shared subscriptions, dispatchers idle")
     args = parser.parse_args()
+    if args.no_dispatch:
+        os.environ["DISPATCH"] = "0"  # inherited by the workers and the dispatchers
 
     shutil.rmtree(RUN_DIR, ignore_errors=True)
     os.makedirs(RUN_DIR)
@@ -388,7 +394,7 @@ def main():
                              60, "final drains")
         time.sleep(1)
 
-        errors = check(results, sent, tables, ramdisks)
+        errors = check(results, sent, tables, ramdisks, dispatch=not args.no_dispatch)
         errors += check_agents(agents, tables)
         for dst in ("cloud", "edge"):
             probe = subprocess.run(

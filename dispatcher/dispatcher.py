@@ -24,12 +24,19 @@ while the dispatcher is down (its job is gone).
 
 Each job gets two timestamps per stage: <group>_queued when it reaches the dispatcher,
 <group>_dispatched when it is handed to a worker.
+
+With DISPATCH=0 (comparison runs: the workers take jobs through a shared subscription)
+the dispatcher only clears its session in the broker, then idles. Otherwise its
+subscriptions would stay in the broker, which would keep a copy of every job for it and
+hand them all over when the dispatcher is switched on again. Switch between runs: the
+jobs it holds at that moment are dropped.
 """
 
 import collections
 import json
 import os
 import queue
+import threading
 import time
 
 import multisite
@@ -218,8 +225,27 @@ class Dispatcher:
             self.client.loop_stop()
 
 
+def clear_session_and_idle(site, broker_host, broker_port):
+    """DISPATCH=0: connect once with a clean start and no session expiry, so the broker
+    drops this client's session and subscriptions, then do nothing."""
+    client = multisite.make_client(client_id=f"dispatcher-{site}")
+    connected = threading.Event()
+    client.on_connect = lambda *args, **kwargs: connected.set()
+    multisite.connect(client, broker_host, broker_port)
+    client.loop_start()
+    if not connected.wait(timeout=60):
+        raise SystemExit("no answer from the broker")
+    client.disconnect()
+    client.loop_stop()
+    log(f"DISPATCH=0: no dispatcher on {site}, session cleared; idling")
+    while True:
+        time.sleep(3600)
+
+
 def main():
     site = os.environ["SITE"]
+    if os.getenv("DISPATCH", "1") == "0":
+        clear_session_and_idle(site, os.getenv("MQTT_BROKER", "localhost"), int(os.getenv("MQTT_PORT", "1883")))
     Dispatcher(site, os.getenv("MQTT_BROKER", "localhost"), int(os.getenv("MQTT_PORT", "1883")),
                report_s=float(os.getenv("REPORT_S", "60"))).run()
 

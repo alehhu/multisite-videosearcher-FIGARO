@@ -12,6 +12,10 @@ count against the memory limit of the pod that wrote them, so they must not pile
 What stays after a failure or a crash is removed by scripts/clean-ramdisk.sh.
 Since the files go, the message records what each stage wrote: `outputs[<stage>]` maps
 every file the stage created or changed in the job directory to its size in bytes.
+
+With DISPATCH=0 (for comparison runs) there is no dispatcher: the replicas of a stage
+take jobs from `pipeline/<SITE>/<STAGE>` through a shared subscription, so Mosquitto
+assigns each job to one replica as soon as it is published, busy or not.
 """
 
 import json
@@ -62,6 +66,8 @@ class PipelineWorker:
             seed_dir=None,
             seed_capture=False,
             ready_file="/tmp/worker-ready",
+            dispatch=True,
+            drain_quiet_seconds=5.0,
             ):
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}")
@@ -76,6 +82,8 @@ class PipelineWorker:
         self.seed_dir = seed_dir or os.path.join(ramdisk, "seed")
         self.seed_capture = seed_capture
         self.ready_file = ready_file
+        self.dispatch = dispatch
+        self.drain_quiet_seconds = drain_quiet_seconds
 
         # Unique per process: a restarted container is a new worker for the dispatcher.
         self.worker_id = f"{pod_name or socket.gethostname()}-{os.getpid()}"
@@ -83,6 +91,11 @@ class PipelineWorker:
         self.inbox = multisite.work_topic(site, stage, self.worker_id)
         self.state_topic = multisite.worker_state_topic(site, stage)
         self.hello_topic = multisite.dispatcher_hello_topic(site)
+        # Without dispatcher: replicas of the same stage on the same site form one group,
+        # and the broker hands each job to only one of them.
+        self.shared_topic = f"$share/{self.group}-{site}/{self.job_topic}"
+        self.subscribed = False
+        self.job_subscribe_mid = None
 
         self.placement = None
         self.placement_known = threading.Event()
@@ -97,8 +110,9 @@ class PipelineWorker:
         # manual_ack: the job is acknowledged only after it has been processed and
         # forwarded.
         self.client = multisite.make_client(manual_ack=True)
-        # If the worker dies, the broker tells the dispatcher, which gives its job to another.
-        self.client.will_set(self.state_topic, self._state_payload("lost"), qos=1)
+        if dispatch:
+            # If the worker dies, the broker tells the dispatcher, which gives its job to another.
+            self.client.will_set(self.state_topic, self._state_payload("lost"), qos=1)
         self.client.on_connect = self._on_connect
         self.client.on_subscribe = self._on_subscribe
         self.client.on_message = self._on_message
@@ -116,6 +130,8 @@ class PipelineWorker:
             seed_dir=os.getenv("SEED_DIR") or None,
             seed_capture=os.getenv("SEED_CAPTURE", "0") == "1",
             ready_file=os.getenv("READY_FILE", "/tmp/worker-ready"),
+            dispatch=os.getenv("DISPATCH", "1") != "0",
+            drain_quiet_seconds=float(os.getenv("DRAIN_QUIET_SECONDS", "5")),
         )
 
     # MQTT callbacks (network thread)
@@ -124,6 +140,15 @@ class PipelineWorker:
         # Also after a reconnection. A job can arrive before the placement: it waits for
         # it in _process.
         client.subscribe(multisite.PLACEMENT_TOPIC, qos=1)
+        if not self.dispatch:
+            with self.lock:
+                # Unless draining: an unsubscribed replica must not take jobs again.
+                self.subscribed = False
+                if not self.stopping:
+                    _, self.job_subscribe_mid = client.subscribe(self.shared_topic, qos=1)
+                    self.subscribed = True
+            print(f"[{self.stage}@{self.site}] connected, no dispatcher: shared subscription to {self.job_topic}", flush=True)
+            return
         client.subscribe(self.hello_topic, qos=1)
         _, self.inbox_subscribe_mid = client.subscribe(self.inbox, qos=1)
         print(f"[{self.stage}@{self.site}] connected as {self.worker_id}, jobs of {self.job_topic}", flush=True)
@@ -131,7 +156,9 @@ class PipelineWorker:
     def _on_subscribe(self, client, userdata, mid, reason_codes, props=None):
         # Ready once the broker has confirmed the subscription to the worker's own topic:
         # only then can it say it is idle. The Kubernetes readiness probe checks this file.
-        if mid != self.inbox_subscribe_mid:
+        # Without dispatcher: once the broker has confirmed the shared subscription (before
+        # that, jobs published to this site would find no subscriber).
+        if mid not in (self.inbox_subscribe_mid, self.job_subscribe_mid):
             return
         if self.ready_file and not self.stopping:
             with open(self.ready_file, "w") as f:
@@ -145,6 +172,8 @@ class PipelineWorker:
         return self.client.publish(self.state_topic, self._state_payload(state), qos=1)
 
     def _announce_if_idle(self):
+        if not self.dispatch:
+            return
         with self.lock:
             if not (self.busy or self.stopping or self.left):
                 self._announce("idle")
@@ -156,9 +185,10 @@ class PipelineWorker:
             # The dispatcher (re)started and does not know who is idle.
             self.client.ack(msg.mid, msg.qos)
             self._announce_if_idle()
-        elif self.left:
+        elif self.left and self.dispatch:
             # Sent before the dispatcher knew this worker leaves: it puts the job back
-            # in the queue, so it must not run here.
+            # in the queue, so it must not run here. (Without dispatcher a late job is
+            # left unacknowledged, as before: the broker still holds it.)
             self.client.ack(msg.mid, msg.qos)
             print(f"[{self.stage}@{self.site}] left: not taking a job sent meanwhile", flush=True)
         else:
@@ -188,10 +218,17 @@ class PipelineWorker:
 
         Leaving tells the dispatcher the last job done: a job it sent after that one goes
         back to its queue.
+
+        Without dispatcher: unsubscribe, then finish the jobs the broker had already
+        assigned to this replica. Mosquitto keeps delivering those after the unsubscribe,
+        so the worker exits only when none has arrived for `drain_quiet_seconds`.
         """
         print(f"[{self.stage}@{self.site}] SIGTERM: finishing and leaving", flush=True)
         with self.lock:
             self.stopping = True
+            if self.subscribed:
+                self.client.unsubscribe(self.shared_topic)
+                self.subscribed = False
         if self.ready_file and os.path.exists(self.ready_file):
             os.remove(self.ready_file)
 
@@ -205,11 +242,12 @@ class PipelineWorker:
         multisite.connect(self.client, self.broker_host, self.broker_port, receive_maximum=1)
         self.client.loop_start()
 
+        last_activity = time.time()
         while True:
             try:
                 msg = self.jobs.get(timeout=0.5)
             except queue.Empty:
-                if self.stopping:
+                if self.stopping and (self.dispatch or time.time() - last_activity >= self.drain_quiet_seconds):
                     break
                 continue
             with self.lock:
@@ -219,11 +257,13 @@ class PipelineWorker:
             with self.lock:
                 self.busy = False
                 self.last_job = job
+            last_activity = time.time()
             self._announce_if_idle()
 
         with self.lock:
             self.left = True
-        self._announce("leaving").wait_for_publish(timeout=10)
+        if self.dispatch:
+            self._announce("leaving").wait_for_publish(timeout=10)
         # A clean disconnection: the broker does not send the last will.
         self.client.disconnect()
         self.client.loop_stop()
