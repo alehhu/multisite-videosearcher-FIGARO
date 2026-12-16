@@ -1,0 +1,6 @@
+# Short check of the whole procedure on Milan (shared machine: the numbers do not count).
+site cloud
+placement placements/split-ffmpeg1.yaml
+dispatch on
+toy1     ffmpeg2=1,deepspeech=1,grep=1       3            5
+toy2     ffmpeg2=2,deepspeech=2,grep=1       6            5
