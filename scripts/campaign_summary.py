@@ -7,6 +7,9 @@ with the replicas, the jobs and the service time, plus the mean CPU of the stage
 The service time leaves out the jobs that started in the first `--warmup-minutes` of
 each run (fresh pods are slower on their first jobs). CPU: the mean over the run of the
 millicores of the stage's pods, from top.csv (one sample per minute per pod).
+others_cores: the mean CPU of the server not used by our pods (node.csv, recorded since
+the monitor records the whole server): other users, k3s, the system. A run where it is
+high was disturbed.
 """
 
 import argparse
@@ -42,6 +45,8 @@ def summarize(campaign_dir, warmup_minutes):
             stages = read_csv(os.path.join(site_dir, "site_load", "stages.csv"))
             jobs = read_csv(os.path.join(site_dir, "site_load", "jobs.csv"))
             top = read_csv(os.path.join(site_dir, "top.csv"))
+            node = read_csv(os.path.join(site_dir, "node.csv"))[1:]   # the first covers no minute
+            others = [float(r["cpu_busy_cores"]) - float(r["ours_cores"]) for r in node]
             if not stages:
                 continue
             t0 = min(float(j["sent"]) for j in jobs) if jobs else 0.0
@@ -60,6 +65,7 @@ def summarize(campaign_dir, warmup_minutes):
                     "mean_s": round(statistics.mean(values), 3) if values else "",
                     "std_s": round(statistics.stdev(values), 3) if len(values) > 1 else "",
                     "cpu_mean_m_per_pod": round(statistics.mean(cpu)) if cpu else "",
+                    "others_cores": round(statistics.mean(others), 2) if others else "",
                 })
     return rows
 

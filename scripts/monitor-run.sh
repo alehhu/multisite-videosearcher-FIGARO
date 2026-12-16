@@ -3,9 +3,10 @@
 #
 #   scripts/monitor-run.sh <run> <minutes> [--grace <seconds>] [--isolated]
 #
-# Every minute it records the CPU and memory of every pod (top.csv) and, on the edge, the
-# round trip of a few probes through the bridge (bridge.csv: 0 lost means the tunnel is
-# up). After <minutes> plus the grace (default 300 s, for the jobs still in the pipeline)
+# Every minute it records the CPU and memory of every pod (top.csv), the load of the whole
+# server (node.csv: CPU busy over the last minute, in cores, also from processes that are
+# not ours; memory available), and, on the edge, the round trip of a few probes through
+# the bridge (bridge.csv: 0 lost means the tunnel is up). After <minutes> plus the grace (default 300 s, for the jobs still in the pipeline)
 # it copies the logs of /var/log/multisite next to them, in ~/runs/<run>/<site>/.
 # It also saves the logs if stopped early with Ctrl-c.
 #
@@ -46,6 +47,12 @@ trap save_logs EXIT
 trap 'exit 130' INT TERM   # so that the logs are saved when stopped early
 
 echo "t,pod,cpu_millicores,memory_mib" > "$OUT/top.csv"
+echo "t,cores,cpu_busy_cores,ours_cores,load1,mem_available_mib" > "$OUT/node.csv"
+# CPU time of the whole server, from /proc/stat: busy = all but idle and iowait.
+export LC_NUMERIC=C   # a dot for decimals, whatever the language of the server
+cpu_times() { awk '/^cpu / {idle = $5 + $6; total = 0; for (i = 2; i <= NF; i++) total += $i; printf "%.0f %.0f\n", total - idle, total}' /proc/stat; }
+read -r prev_busy prev_total < <(cpu_times)
+CORES=$(nproc)
 PROBE="false"
 [[ "$SITE" == "edge" && "$ISOLATED" == "false" ]] && PROBE="true"
 [[ "$PROBE" == "true" ]] && echo "t,probes,lost,rtt_median_ms" > "$OUT/bridge.csv"
@@ -54,8 +61,15 @@ END=$(( $(date +%s) + MINUTES * 60 + GRACE ))
 echo "Monitoring $SITE for run '$RUN' until $(date -d "@$END" '+%H:%M:%S' 2>/dev/null || echo "$MINUTES min + ${GRACE}s")"
 while (( $(date +%s) < END )); do
     t=$(date +%s)
-    kubectl -n "$NS" top pods --no-headers 2>/dev/null \
-        | awk -v t="$t" '{gsub("m", "", $2); gsub("Mi", "", $3); print t "," $1 "," $2 "," $3}' >> "$OUT/top.csv" || true
+    pods=$(kubectl -n "$NS" top pods --no-headers 2>/dev/null \
+        | awk -v t="$t" '{gsub("m", "", $2); gsub("Mi", "", $3); print t "," $1 "," $2 "," $3}' || true)
+    [[ -n "$pods" ]] && echo "$pods" >> "$OUT/top.csv"
+    ours=$(echo "$pods" | awk -F, '{s += $3} END {printf "%.2f", s / 1000}')
+    read -r busy total < <(cpu_times)
+    used=$(awk -v b=$((busy - prev_busy)) -v t=$((total - prev_total)) -v c="$CORES" 'BEGIN {printf "%.2f", (t > 0 ? c * b / t : 0)}')
+    prev_busy=$busy; prev_total=$total
+    avail=$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024}' /proc/meminfo)
+    echo "$t,$CORES,$used,$ours,$(cut -d' ' -f1 /proc/loadavg),$avail" >> "$OUT/node.csv"
     if [[ "$PROBE" == "true" ]]; then
         probe=$(.venv/bin/python scripts/link_probe.py --broker localhost:31883 --from edge --to cloud -n 3 --interval 0.2 --timeout 5 2>&1 || true)
         lost=$(echo "$probe" | awk '/^lost:/ {print $2}')
