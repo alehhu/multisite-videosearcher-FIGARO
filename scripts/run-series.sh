@@ -86,18 +86,29 @@ on() {
 for host in "$EDGE_SSH" "$CLOUD_SSH"; do
     on "$host" true || die "cannot log in to $host without a password: open a shared connection first"
 done
+# The two sites reach each other: a few probes from the cloud broker to the edge controller
+# and back, through the tunnel and the bridge.
+link_ok() {
+    on "$CLOUD_SSH" "timeout 60 .venv/bin/python scripts/link_probe.py --broker localhost:31883 --from cloud --to edge -n 5 --timeout 10" \
+        | grep -q "^round trip: n=5 "
+}
 # A run is over when both monitors have saved the logs.
 saved() {
     on "$CLOUD_SSH" "grep -q saved ~/runs/$1-cloud.console" 2>/dev/null \
         && on "$EDGE_SSH" "grep -q saved ~/runs/$1-edge.console" 2>/dev/null
 }
 
+link_ok || die "the sites do not reach each other: is the tunnel up? (scripts/tunnel.sh on the edge)"
 log "publishing $PLACEMENT"
-on "$CLOUD_SSH" ".venv/bin/python scripts/placement.py publish $PLACEMENT --broker localhost:31883 | tail -1"
+on "$CLOUD_SSH" ".venv/bin/python scripts/placement.py publish $PLACEMENT --broker localhost:31883 --timeout 300 | tail -1" \
+    || die "the placement was not acknowledged by both sites within 5 minutes"
 
 failed=0
 for r in "${RUNS[@]}"; do
     read -r run minutes mode <<< "$r"
+    if ! link_ok; then
+        log "FAILED $run: the sites do not reach each other (tunnel down?)"; failed=$((failed + 1)); continue
+    fi
     log "preparing $run: $minutes min, dispatch $mode"
     ok="true"
     for pair in "$CLOUD_SSH|$CLOUD_REPLICAS" "$EDGE_SSH|$EDGE_REPLICAS"; do

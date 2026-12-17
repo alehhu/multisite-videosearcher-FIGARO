@@ -358,6 +358,8 @@ the other, unattended, and copies each into `results/<run>/` (e.g.
 each run it sets the dispatcher on both servers, puts every stage back to one replica and
 runs `prepare-run.sh`. It logs in many times without asking: open a shared SSH
 connection to each server first (see its header). `--dry-run` shows the runs.
+It checks that the sites reach each other before publishing the placement and before
+each run: if the tunnel is down it stops (or skips the run) instead of waiting.
 
 ### After the run
 
