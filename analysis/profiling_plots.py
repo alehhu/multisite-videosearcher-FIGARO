@@ -93,8 +93,20 @@ def service_time(rows, site, stages=None, save_to=None):
             ax.errorbar(x, y, yerr=e, color=color, linewidth=2, marker="o", markersize=6,
                         markeredgecolor="white", markeredgewidth=1.5, capsize=3, elinewidth=1)
             ax.axhline(TRAINING_DEMAND[stage], color=MUTED, linestyle="--", linewidth=1)
-            ax.annotate("training environment", (x[0], TRAINING_DEMAND[stage]), xytext=(0, -12),
-                        textcoords="offset points", color=MUTED, fontsize=9)
+            # The label goes at the end of the line where it does not cover the data: below the
+            # line where the data runs above it, above the line otherwise.
+            demand = TRAINING_DEMAND[stage]
+            last = max(range(len(x)), key=lambda i: x[i])
+            first = min(range(len(x)), key=lambda i: x[i])
+            if y[last] > demand:
+                at, ha, dy, va = 0.98, "right", -4, "top"
+            elif y[first] > demand:
+                at, ha, dy, va = 0.02, "left", -4, "top"
+            else:
+                at, ha, dy, va = 0.98, "right", 4, "bottom"
+            ax.annotate("training environment", (at, demand), xycoords=ax.get_yaxis_transform(),
+                        xytext=(0, dy), textcoords="offset points", ha=ha, va=va,
+                        color=MUTED, fontsize=9)
             ax.set_title(stage, loc="left")
             ax.set_xlabel("replicas of the stage")
             ax.set_xticks(sorted(set(x)))
@@ -126,7 +138,8 @@ def slowdown(rows, stages=("ffmpeg0", "librosa", "ffmpeg1", "ffmpeg2", "deepspee
             r = full[0]
             base = min((q for q in rows if q["stage"] == "librosa"), key=lambda q: q["cores"])
             ax.annotate("all Modena cores taken:\nlibrosa irregular", (r["cores"], 100 * (float(r["mean_s"]) / float(base["mean_s"]) - 1)),
-                        xytext=(-12, -4), textcoords="offset points", ha="right", va="center", color=MUTED, fontsize=9)
+                        xytext=(10, -40), textcoords="offset points", ha="left", va="top", color=MUTED,
+                        fontsize=9, arrowprops=dict(arrowstyle="-", color=MUTED, linewidth=0.8))
         ax.set_xlabel("cores taken by the replicas of all stages on the site")
         ax.set_ylabel("slower than with the fewest replicas (%)")
         ax.set_title("Service time grows with the replicas running together", loc="left")
